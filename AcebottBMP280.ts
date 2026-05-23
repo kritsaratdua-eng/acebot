@@ -40,39 +40,35 @@ class AcebottBMP280 {
     }
 
     private getreg(reg: number): number {
-        pins.i2cWriteNumber(this.i2cAddr, reg, NumberFormat.UInt8BE, true)
+        pins.i2cWriteNumber(this.i2cAddr, reg, NumberFormat.UInt8BE)
         return pins.i2cReadNumber(this.i2cAddr, NumberFormat.UInt8BE)
     }
 
-    private getUInt16LE(reg: number): number {
-        pins.i2cWriteNumber(this.i2cAddr, reg, NumberFormat.UInt8BE, true)
-        return pins.i2cReadNumber(this.i2cAddr, NumberFormat.UInt16LE)
-    }
-
-    private getInt16LE(reg: number): number {
-        pins.i2cWriteNumber(this.i2cAddr, reg, NumberFormat.UInt8BE, true)
-        return pins.i2cReadNumber(this.i2cAddr, NumberFormat.Int16LE)
-    }
-
     private init(): void {
-        // 读取校准数据
-        this.dig_T1 = this.getUInt16LE(0x88)
-        this.dig_T2 = this.getInt16LE(0x8A)
-        this.dig_T3 = this.getInt16LE(0x8C)
-        this.dig_P1 = this.getUInt16LE(0x8E)
-        this.dig_P2 = this.getInt16LE(0x90)
-        this.dig_P3 = this.getInt16LE(0x92)
-        this.dig_P4 = this.getInt16LE(0x94)
-        this.dig_P5 = this.getInt16LE(0x96)
-        this.dig_P6 = this.getInt16LE(0x98)
-        this.dig_P7 = this.getInt16LE(0x9A)
-        this.dig_P8 = this.getInt16LE(0x9C)
-        this.dig_P9 = this.getInt16LE(0x9E)
+        // 读取校准数据 (从寄存器 0x88 开始读取 24 字节)
+        pins.i2cWriteNumber(this.i2cAddr, 0x88, NumberFormat.UInt8BE)
+        let buf = pins.i2cReadBuffer(this.i2cAddr, 24)
+
+        if (buf && buf.length >= 24) {
+            this.dig_T1 = buf.getNumber(NumberFormat.UInt16LE, 0)
+            this.dig_T2 = buf.getNumber(NumberFormat.Int16LE, 2)
+            this.dig_T3 = buf.getNumber(NumberFormat.Int16LE, 4)
+            this.dig_P1 = buf.getNumber(NumberFormat.UInt16LE, 6)
+            this.dig_P2 = buf.getNumber(NumberFormat.Int16LE, 8)
+            this.dig_P3 = buf.getNumber(NumberFormat.Int16LE, 10)
+            this.dig_P4 = buf.getNumber(NumberFormat.Int16LE, 12)
+            this.dig_P5 = buf.getNumber(NumberFormat.Int16LE, 14)
+            this.dig_P6 = buf.getNumber(NumberFormat.Int16LE, 16)
+            this.dig_P7 = buf.getNumber(NumberFormat.Int16LE, 18)
+            this.dig_P8 = buf.getNumber(NumberFormat.Int16LE, 20)
+            this.dig_P9 = buf.getNumber(NumberFormat.Int16LE, 22)
+        }
 
         // 自动配置传感器为正常模式
         this.setreg(0xF4, 0x2F)  // 正常模式，温度 oversampling x1，压力 oversampling x1
         this.setreg(0xF5, 0x0C)  // 设置滤波器和待机时间
 
+        basic.pause(50) // 延迟50ms确保第一次测量完成
         this.initialized = true
     }
 
@@ -82,15 +78,20 @@ class AcebottBMP280 {
         }
 
         // Read raw pressure and temperature values (6 bytes from 0xF7 to 0xFC) in a single transaction
-        pins.i2cWriteNumber(this.i2cAddr, 0xF7, NumberFormat.UInt8BE, true)
+        pins.i2cWriteNumber(this.i2cAddr, 0xF7, NumberFormat.UInt8BE)
         let data = pins.i2cReadBuffer(this.i2cAddr, 6)
+
+        if (!data || data.length < 6) {
+            return
+        }
+
         let adc_P = (data[0] << 12) + (data[1] << 4) + (data[2] >> 4)
         let adc_T = (data[3] << 12) + (data[4] << 4) + (data[5] >> 4)
 
         // Double precision temperature compensation formula from Bosch BMP280 datasheet
         let var1_T = (adc_T / 16384.0 - this.dig_T1 / 1024.0) * this.dig_T2
         let var2_T = ((adc_T / 131072.0 - this.dig_T1 / 8192.0) * (adc_T / 131072.0 - this.dig_T1 / 8192.0)) * this.dig_T3
-        let t_fine = var1_T + var2_T
+        let t_fine = (var1_T + var2_T) | 0
         this.temperature = t_fine / 5120.0
 
         // Double precision pressure compensation formula from Bosch BMP280 datasheet
